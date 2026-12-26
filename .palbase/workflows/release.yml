@@ -1,0 +1,32 @@
+# A release of nock for Mac, out already at dl.nock.build, into this archive: nock's own release pushes its tag here,
+# v<version> (or test-<version>-<build>, a pre-release), whose message is the release's title, its notes, and where its
+# DMG is with the SHA-256 it has. This downloads that DMG, holds it to that sum and makes the GitHub Release of the tag.
+version: 1
+name: release
+
+on:
+  push:
+    tags: ['v*', 'test-*']
+
+jobs:
+  release:
+    runner: linux
+    permissions: { contents: write }
+    lock: release
+    steps:
+      - name: the GitHub Release of the tag
+        run: |
+          git fetch -q --force origin "refs/tags/$PALBASE_TAG:refs/tags/$PALBASE_TAG"
+          message="$(git tag -l --format='%(contents)' "$PALBASE_TAG")"
+          title="$(head -1 <<< "$message")"
+          url="$(sed -n 's/^DMG: //p' <<< "$message")"
+          sum="$(sed -n 's/^SHA-256: //p' <<< "$message")"
+          [[ "$url" =~ ^https://dl\.nock\.build/[A-Za-z0-9._-]+\.dmg$ ]] || { echo "$PALBASE_TAG names no DMG of dl.nock.build"; exit 1; }
+          [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "$PALBASE_TAG names no SHA-256"; exit 1; }
+          dmg="$(mktemp -d)/$(basename "$url")"
+          curl -fsSL --retry 5 -o "$dmg" "$url"
+          sha256sum --check <<< "$sum  $dmg"
+          sed -e '1,2d' -e '/^DMG: /,$d' <<< "$message" > notes.md
+          kind=(--latest)
+          case "$PALBASE_TAG" in test-*) kind=(--prerelease --latest=false) ;; esac
+          gh release create "$PALBASE_TAG" "$dmg" --repo "$PALBASE_REPOSITORY" --verify-tag --title "$title" --notes-file notes.md "${kind[@]}"
